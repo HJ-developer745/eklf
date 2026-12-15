@@ -38,7 +38,13 @@ th,td{padding:7px;border-bottom:1px solid var(--line);text-align:left;font-size:
 </head>
 <body>
 
-
+<div id="login" class="card">
+  <h2>Admin access</h2>
+  <p>Eklavya Public School, Junagadh · Bal Mela</p>
+  <input id="pw" type="password" placeholder="Enter admin code" autocomplete="off">
+  <button class="btn pri" id="go" style="width:100%;margin-top:8px">Log in</button>
+  <p class="err" id="lerr"></p>
+</div>
 
 <div id="app" class="hide">
 <header>
@@ -81,8 +87,8 @@ let cfg = {reviewUrl: "", questions: []}, names = {}, rows = [], unsubs = [];
 // ---------- Login ----------
 $("go").onclick = async () => {
   $("lerr").textContent = "";
-  try { await auth.signInWithEmailAndPassword($("em").value.trim(), $("pw").value); }
-  catch (e) { $("lerr").textContent = "Wrong email or password."; }
+  try { await auth.signInWithEmailAndPassword("eklf@bm.com", $("pw").value); }
+  catch (e) { $("lerr").textContent = "Wrong admin code."; }
 };
 $("pw").onkeydown = e => { if (e.key === "Enter") $("go").click(); };
 $("out").onclick = () => auth.signOut();
