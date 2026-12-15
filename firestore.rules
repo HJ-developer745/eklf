@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email == 'eklf@bm.com';
+    }
+
+    // Visitors can only READ questions and stall names
+    match /settings/{doc} { allow read: if true; allow write: if isAdmin(); }
+    match /stalls/{doc}   { allow read: if true; allow write: if isAdmin(); }
+
+    // Visitors can only CREATE feedback (never read, edit or delete it)
+    match /feedback/{doc} {
+      allow create: if request.resource.data.keys().hasOnly(['stall', 'answers', 'ts'])
+                    && request.resource.data.stall is int
+                    && request.resource.data.stall >= 1
+                    && request.resource.data.stall <= 74
+                    && request.resource.data.answers is list
+                    && request.resource.data.answers.size() <= 20
+                    && request.resource.data.ts == request.time;
+      allow read, update, delete: if isAdmin();
+    }
+  }
+}

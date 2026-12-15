@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Bal Mela Admin – Eklavya Public School</title>
+<style>
+:root{--ink:#1d2433;--bg:#f6f1e6;--card:#fff;--brand:#0b4f8a;--accent:#f2a516;--line:#ddd2bb}
+@media (prefers-color-scheme:dark){:root{--ink:#f3efe6;--bg:#121927;--card:#1d2638;--brand:#6fb3ec;--accent:#f2b640;--line:#33405a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;background:var(--brand);color:#fff;padding:10px 16px;flex-wrap:wrap}
+header img{width:44px;height:44px;border-radius:50%;background:#fff;padding:2px;object-fit:contain}
+header h1{font-size:1.1rem;margin:0;flex:1}
+nav{display:flex;gap:6px;flex-wrap:wrap;padding:10px 16px}
+nav button,.btn{padding:9px 14px;border:2px solid var(--brand);border-radius:10px;background:none;color:var(--ink);cursor:pointer;font:inherit}
+nav button.on,.btn.pri{background:var(--brand);color:#fff}
+.btn.del{border-color:#c0392b;color:#c0392b}
+main{padding:0 16px 40px;max-width:1100px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+input,select{padding:9px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;max-width:100%}
+table{width:100%;border-collapse:collapse}
+th,td{padding:7px;border-bottom:1px solid var(--line);text-align:left;font-size:.92rem;vertical-align:top}
+.scroll{overflow-x:auto}
+.qrs{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.qr{border:2px solid var(--ink);border-radius:10px;padding:8px;text-align:center;background:#fff;color:#000;break-inside:avoid}
+.qr img{width:100%;max-width:150px}
+.qr b{display:block;font-size:1.1rem}
+.qr small{display:block;min-height:1.2em}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+#login{max-width:360px;margin:12vh auto;padding:20px}
+#login input{width:100%;margin:6px 0}
+.err{color:#c0392b}
+.hide{display:none!important}
+@media print{header,nav,.noprint{display:none!important}.qrs{grid-template-columns:repeat(3,1fr)}}
+</style>
+</head>
+<body>
+
+<div id="login" class="card">
+  <h2>Admin login</h2>
+  <p>Eklavya Public School, Junagadh · Bal Mela</p>
+  <input id="em" type="email" placeholder="Email" autocomplete="username">
+  <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+  <button class="btn pri" id="go" style="width:100%;margin-top:8px">Log in</button>
+  <p class="err" id="lerr"></p>
+</div>
+
+<div id="app" class="hide">
+<header>
+  <img src="logo.png" alt="Logo" onerror="this.style.display='none'">
+  <h1>Bal Mela Admin · Eklavya Public School, Junagadh</h1>
+  <button class="btn" id="out" style="color:#fff;border-color:#fff">Log out</button>
+</header>
+<nav id="tabs"></nav>
+<main>
+  <section id="t-qr"></section>
+  <section id="t-q" class="hide"></section>
+  <section id="t-d" class="hide"></section>
+</main>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+// ====== PASTE YOUR FIREBASE CONFIG HERE (same as review.html) ======
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  projectId: "YOUR_PROJECT_ID",
+  appId: "YOUR_APP_ID"
+};
+// ===================================================================
+const N = 74;
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth(), db = firebase.firestore();
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pad = n => String(n).padStart(2, "0");
+
+let cfg = {reviewUrl: "", questions: []}, names = {}, rows = [], unsubs = [];
+
+// ---------- Login ----------
+$("go").onclick = async () => {
+  $("lerr").textContent = "";
+  try { await auth.signInWithEmailAndPassword($("em").value.trim(), $("pw").value); }
+  catch (e) { $("lerr").textContent = "Wrong email or password."; }
+};
+$("pw").onkeydown = e => { if (e.key === "Enter") $("go").click(); };
+$("out").onclick = () => auth.signOut();
+auth.onAuthStateChanged(u => {
+  unsubs.forEach(f => f()); unsubs = [];
+  $("login").classList.toggle("hide", !!u);
+  $("app").classList.toggle("hide", !u);
+  if (u) start();
+});
+
+// ---------- Tabs ----------
+const TABS = [["t-qr", "QR codes"], ["t-q", "Questions"], ["t-d", "Feedback & export"]];
+$("tabs").innerHTML = TABS.map(([id, l], i) => `<button data-id="${id}" class="${i ? "" : "on"}">${l}</button>`).join("");
+$("tabs").onclick = e => {
+  const id = e.target.dataset.id; if (!id) return;
+  TABS.forEach(([t]) => $(t).classList.toggle("hide", t !== id));
+  [...$("tabs").children].forEach(b => b.classList.toggle("on", b.dataset.id === id));
+};
+
+// ---------- Data sync ----------
+function start() {
+  unsubs.push(db.doc("settings/config").onSnapshot(s => {
+    cfg = Object.assign({reviewUrl: location.href.replace(/admin\.html.*$/, "review.html"), questions: []}, s.data() || {});
+    if (!cfg.questions.length) { cfg.questions = [
+      {id: "q1", text: "How was your experience at this stall?", type: "rating"},
+      {id: "q2", text: "Would you recommend this stall?", type: "yesno"},
+      {id: "q3", text: "Any suggestion?", type: "text"}]; saveCfg(); }
+    drawQR(); drawQ(); drawData();
+  }));
+  unsubs.push(db.collection("stalls").onSnapshot(s => { names = {}; s.forEach(d => names[d.id] = d.data().name); drawQR(); drawData(); }));
+  unsubs.push(db.collection("feedback").orderBy("ts", "desc").onSnapshot(s => {
+    rows = s.docs.map(d => ({id: d.id, ...d.data(), date: d.data().ts ? d.data().ts.toDate() : new Date()}));
+    drawData();
+  }));
+}
+const saveCfg = () => db.doc("settings/config").set(cfg);
+const sname = n => names[n] || "Stall " + n;
+const url = n => cfg.reviewUrl.replace(/[?#].*$/, "") + "?stall=" + n;
+function qrImg(n) { const q = qrcode(0, "M"); q.addData(url(n)); q.make(); return q.createDataURL(8, 4); }
+
+// ---------- QR tab ----------
+function drawQR() {
+  const el = $("t-qr");
+  if (el.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return; // don't interrupt typing
+  let h = `<div class="card noprint"><b>Review site address</b> (the hosted link of review.html)
+    <div class="row"><input id="ru" style="flex:1;min-width:240px" value="${esc(cfg.reviewUrl)}">
+    <button class="btn pri" id="sru">Save</button></div>
+    <div class="row"><button class="btn pri" onclick="window.print()">Print all QR</button>
+    <button class="btn" id="zq">Download all QR (ZIP)</button></div>
+    <small>Change a stall name below and press Enter to save.</small></div><div class="qrs">`;
+  for (let n = 1; n <= N; n++)
+    h += `<div class="qr"><img src="${qrImg(n)}" alt="QR stall ${n}"><b>Stall ${n}</b>
+      <input class="nm noprint" data-n="${n}" value="${esc(sname(n))}" style="width:100%">
+      <small class="pn" style="display:none">${esc(sname(n))}</small>
+      <a class="btn noprint" style="display:inline-block;margin-top:4px;font-size:.8rem" download="Stall_${pad(n)}_QR.png" href="${qrImg(n)}">Download</a></div>`;
+  el.innerHTML = h + "</div>";
+  $("sru").onclick = async () => { cfg.reviewUrl = $("ru").value.trim(); await saveCfg(); };
+  el.querySelectorAll(".nm").forEach(i => i.onchange = () => db.doc("stalls/" + i.dataset.n).set({name: i.value.trim().slice(0, 60) || "Stall " + i.dataset.n}));
+  $("zq").onclick = async () => {
+    const z = new JSZip();
+    for (let n = 1; n <= N; n++) z.file(`Stall_${pad(n)}_QR.png`, qrImg(n).split(",")[1], {base64: true});
+    save(await z.generateAsync({type: "blob"}), "BalMela_QR_codes.zip");
+  };
+}
+
+// ---------- Questions tab ----------
+function drawQ() {
+  const el = $("t-q");
+  let h = `<div class="card"><b>Add question</b><div class="row">
+    <input id="nq" placeholder="Question text" style="flex:1;min-width:220px">
+    <select id="nt"><option value="rating">Star rating</option><option value="yesno">Yes / No</option><option value="text">Written comment</option></select>
+    <button class="btn pri" id="aq">Add</button></div>
+    <small>New questions appear on all stall forms immediately. Old feedback keeps its original questions.</small></div>
+    <div class="card scroll"><table><tr><th>#</th><th>Question</th><th>Type</th><th></th></tr>`;
+  cfg.questions.forEach((q, i) => h += `<tr><td>${i + 1}</td><td><input class="qt" data-i="${i}" value="${esc(q.text)}" style="width:100%"></td>
+    <td>${esc(q.type)}</td><td><button class="btn" data-up="${i}">↑</button> <button class="btn del" data-del="${i}">Delete</button></td></tr>`);
+  el.innerHTML = h + "</table></div>";
+  $("aq").onclick = async () => {
+    const t = $("nq").value.trim(); if (!t) return;
+    cfg.questions.push({id: "q" + Date.now(), text: t.slice(0, 200), type: $("nt").value}); await saveCfg();
+  };
+  el.querySelectorAll(".qt").forEach(i => i.onchange = () => { cfg.questions[i.dataset.i].text = i.value.trim().slice(0, 200); saveCfg(); });
+  el.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { if (confirm("Delete this question?")) { cfg.questions.splice(b.dataset.del, 1); saveCfg(); } });
+  el.querySelectorAll("[data-up]").forEach(b => b.onclick = () => { const i = +b.dataset.up; if (i > 0) { [cfg.questions[i - 1], cfg.questions[i]] = [cfg.questions[i], cfg.questions[i - 1]]; saveCfg(); } });
+}
+
+// ---------- Data + export ----------
+let filt = "all";
+function cols() {           // question columns: current questions first, then older ones found in data
+  const m = new Map(); cfg.questions.forEach(q => m.set(String(q.id), q.text));
+  rows.forEach(r => (r.answers || []).forEach(a => { if (!m.has(a.id)) m.set(a.id, a.q); }));
+  return m;
+}
+function sheetRows(list, withStall) {
+  const c = cols();
+  return list.map(r => {
+    const o = {};
+    if (withStall) { o["Stall No"] = r.stall; o["Stall Name"] = sname(r.stall); }
+    o["Date & Time"] = r.date.toLocaleString("en-IN");
+    c.forEach((t, id) => { const a = (r.answers || []).find(x => x.id === id); o[t] = a ? (isNaN(a.a) || a.a === "" ? a.a : +a.a) : ""; });
+    return o;
+  });
+}
+function summary() {
+  return Array.from({length: N}, (_, i) => {
+    const n = i + 1, l = rows.filter(r => r.stall === n);
+    const rt = l.flatMap(r => (r.answers || []).filter(a => cfg.questions.find(q => String(q.id) === a.id && q.type === "rating")).map(a => +a.a)).filter(x => x > 0);
+    return {"Stall No": n, "Stall Name": sname(n), "Responses": l.length, "Avg Rating": rt.length ? +(rt.reduce((a, b) => a + b) / rt.length).toFixed(2) : ""};
+  });
+}
+function wb(sheets) { const w = XLSX.utils.book_new(); sheets.forEach(([n, d]) => XLSX.utils.book_append_sheet(w, XLSX.utils.json_to_sheet(d.length ? d : [{"No data yet": ""}]), n.slice(0, 31))); return w; }
+const save = (blob, name) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+const xbytes = w => new Blob([XLSX.write(w, {bookType: "xlsx", type: "array"})]);
+const fileName = n => `Stall_${pad(n)}_${sname(n).replace(/[^\w\-]+/g, "_")}.xlsx`;
+
+function drawData() {
+  const el = $("t-d");
+  if (el.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;
+  const list = rows.filter(r => filt === "all" || r.stall === +filt);
+  const c = [...cols().values()];
+  let h = `<div class="card"><div class="row"><b>Total responses: ${rows.length}</b>
+    <select id="fs"><option value="all">All stalls</option>${Array.from({length: N}, (_, i) => `<option value="${i + 1}" ${filt == i + 1 ? "selected" : ""}>${i + 1} – ${esc(sname(i + 1))}</option>`).join("")}</select></div>
+    <div class="row"><button class="btn pri" id="xa">Export ONE file (all stalls)</button>
+    <button class="btn pri" id="xz">Export 74 separate files (ZIP)</button>
+    <button class="btn" id="xs">Export selected stall</button></div></div>
+    <div class="card scroll"><table><tr><th>Stall</th><th>Time</th>${c.map(t => `<th>${esc(t)}</th>`).join("")}</tr>`;
+  const sr = sheetRows(list.slice(0, 200), false);
+  list.slice(0, 200).forEach((r, i) => h += `<tr><td>${r.stall}</td><td>${esc(sr[i]["Date & Time"])}</td>${c.map(t => `<td>${esc(sr[i][t])}</td>`).join("")}</tr>`);
+  h += `</table>${list.length > 200 ? "<small>Showing latest 200. Export for everything.</small>" : ""}</div>`;
+  el.innerHTML = h;
+  $("fs").onchange = e => { filt = e.target.value; drawData(); };
+  $("xa").onclick = () => save(xbytes(wb([["Summary", summary()], ["All Feedback", sheetRows(rows, true)]])), "BalMela_All_Stalls.xlsx");
+  $("xs").onclick = () => { if (filt === "all") return alert("Choose a stall first."); save(xbytes(wb([["Feedback", sheetRows(rows.filter(r => r.stall === +filt), false)]])), fileName(+filt)); };
+  $("xz").onclick = async () => {
+    const z = new JSZip();
+    for (let n = 1; n <= N; n++) z.file(fileName(n), await xbytes(wb([["Feedback", sheetRows(rows.filter(r => r.stall === n), false)]])).arrayBuffer());
+    save(await z.generateAsync({type: "blob"}), "BalMela_Stall_Files.zip");
+  };
+}
+</script>
+</body>
+</html>
